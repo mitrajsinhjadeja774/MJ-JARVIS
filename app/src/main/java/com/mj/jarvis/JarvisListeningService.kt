@@ -20,6 +20,9 @@ import java.util.Locale
  * The notification stays visible; Privacy ON removes it and stops the service.
  */
 class JarvisListeningService : Service() {
+ private val onlineBrain = JarvisOnlineBrain()
+ private var aiGeneration = 0
+ private var aiBusy = false
  private var recognizer: SpeechRecognizer? = null
  private var active = false
  private var listening = false
@@ -82,6 +85,8 @@ class JarvisListeningService : Service() {
   }
   if (intent?.action == ACTION_WAKE) { wakeMode = true; retries = 0; lastRecognitionError = 0; handler.removeCallbacks(restart); listenOnce() }
   if (intent?.action == ACTION_SPEAK) {
+   aiGeneration++
+   aiBusy = false
    wakeMode = false
    awaitingCommand = false
    greetingInProgress = false
@@ -111,7 +116,7 @@ class JarvisListeningService : Service() {
    .addAction(Notification.Action.Builder(null, "Speak", speakPi).build())
    .addAction(Notification.Action.Builder(null, "Hey Jarvis mode", wakePi).build())
    .addAction(Notification.Action.Builder(null, "Privacy ON · Stop", stopPi).build())
-   .setOngoing(true).build()
+   .setVisibility(Notification.VISIBILITY_PRIVATE).setOngoing(true).build()
  }
 
  private fun refreshNotification() {
@@ -119,7 +124,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun listenOnce() {
-  if (!active || listening || greetingInProgress || replyInProgress) return
+  if (!active || listening || greetingInProgress || replyInProgress || aiBusy) return
   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
    lastStatus = "Speech recognition unavailable."
    refreshNotification()
@@ -211,7 +216,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun scheduleRestart() {
-  if (!wakeMode || !active || replyInProgress) return
+  if (!wakeMode || !active || replyInProgress || aiBusy) return
   handler.removeCallbacks(restart)
   retries = (retries + 1).coerceAtMost(6)
   val delay = if (lastRecognitionError == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || lastRecognitionError == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) (10000L * retries).coerceAtMost(60000L) else (5000L * retries).coerceAtMost(30000L)
@@ -251,7 +256,7 @@ class JarvisListeningService : Service() {
   }
   val spokenLocale = when { localized.any { it in '\u0A80'..'\u0AFF' } -> Locale("gu", "IN"); localized.any { it in '\u0900'..'\u097F' } -> Locale("hi", "IN"); else -> Locale("en", "IN") }
   if ((tts?.setLanguage(spokenLocale) ?: -1) < 0) { finishReply(); return }
-  handler.postDelayed(replyTimeout, 10000L)
+  handler.postDelayed(replyTimeout, (localized.length * 100L + 3000L).coerceIn(10000L, 120000L))
   if (tts?.speak(localized, TextToSpeech.QUEUE_FLUSH, null, "command_reply") != TextToSpeech.SUCCESS) finishReply()
  }
 
@@ -425,6 +430,28 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  if (c == "clear conversation") { onlineBrain.clear(); reply("Conversation cleared."); return }
+  if (c.startsWith("ask ai ")) {
+   val question = raw.trim().substringAfter(' ').substringAfter(' ').trim()
+   if (question.isBlank()) { reply("Please ask a question."); return }
+   JarvisBrain.answer(this, question)?.let { reply(it); return }
+   if (!getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("online_ai", false)) { reply("Online AI is off. Local commands are available."); return }
+   if (getSystemService(KeyguardManager::class.java).isDeviceLocked) { reply("Unlock your phone before using online AI."); return }
+   aiBusy = true
+   val request = ++aiGeneration
+   handler.removeCallbacks(restart)
+   Thread {
+    val answer = onlineBrain.ask(this, question)
+    handler.post {
+     if (active && request == aiGeneration) {
+      aiBusy = false
+      reply(answer ?: "Online AI unavailable. Local commands still work.")
+      scheduleRestart()
+     }
+    }
+   }.start()
+   return
+  }
   JarvisBrain.answer(this, raw)?.let { reply(it); return }
   schedulerCommand(raw, c)?.let { reply(it); return }
   communicationCommand(raw, c)?.let { reply(it); return }
@@ -444,6 +471,9 @@ class JarvisListeningService : Service() {
  }
 
  private fun stopSession() {
+  onlineBrain.clear()
+  aiGeneration++
+  aiBusy = false
   pendingDraft = null
   active = false
   wakeMode = false
@@ -464,7 +494,7 @@ class JarvisListeningService : Service() {
   stopSelf()
  }
  override fun onBind(intent: Intent?) = null
- override fun onDestroy() { active = false; handler.removeCallbacks(replyTimeout); handler.removeCallbacks(greetingTimeout); handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
+ override fun onDestroy() { onlineBrain.clear(); aiGeneration++; active = false; handler.removeCallbacks(replyTimeout); handler.removeCallbacks(greetingTimeout); handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
  companion object {
   const val ACTION_WAKE = "com.mj.jarvis.WAKE_MODE"
   const val ACTION_STOP = "com.mj.jarvis.STOP_LISTENING"
