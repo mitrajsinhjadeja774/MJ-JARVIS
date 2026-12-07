@@ -25,3 +25,18 @@ class SpeakerEnrollment(private val model:SpeakerModel?) {
  }
  fun clear(){samples.forEach { it.fill(0f) };samples.clear()}
 }
+
+/** Loads enrolled samples into a supplied local model; absence or errors fail closed. */
+object SpeakerModelIntegration {
+ fun enroll(store:VoiceSampleStore,model:SpeakerModel?):SpeakerEnrollment? {
+  if(model==null)return null
+  val enrollment=SpeakerEnrollment(model)
+  return try {
+   for(slot in 1..3){
+    val pcm=store.read(slot) ?: run{enrollment.clear();return null}
+    try{if(!enrollment.add(pcm,16000)){enrollment.clear();return null}}finally{pcm.fill(0)}
+   }
+   enrollment
+  }catch(e:Exception){enrollment.clear();null}
+ }
+}
