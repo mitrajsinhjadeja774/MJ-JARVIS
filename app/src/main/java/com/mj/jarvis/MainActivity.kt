@@ -27,9 +27,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.9 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.6.0 (AI Brain Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
+  val owner = EditText(this).apply { hint="Preferred name or title"; setText(prefs.getString("owner_title","Mitraj Sir")) }
+  root.addView(owner)
+  root.addView(Button(this).apply { text="SAVE PERSONAL TITLE"; setOnClickListener { val name=owner.text.toString().trim(); if(name.isNotEmpty()) { prefs.edit().putString("owner_title",name).apply(); status.text="Title saved" } } })
   root.addView(Button(this).apply { text="BATTERY OPTIMIZATION SETTINGS"; setOnClickListener { try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch(e: Exception) { status.text="Battery settings unavailable" } } })
   root.addView(Button(this).apply { text="JARVIS APP SETTINGS"; setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + packageName))) } })
   root.addView(Switch(this).apply { text="Confirm before opening WhatsApp draft"; isChecked=prefs.getBoolean("confirm_draft",true); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("confirm_draft",checked).apply() } })
@@ -99,7 +102,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
  }
 
  private fun command(raw:String) {
-  val c=raw.trim().lowercase(Locale.ROOT)
+  JarvisBrain.answer(this, raw)?.let { speak(it); return }
+  val c=JarvisBrain.normalize(raw)
   when {
    c=="back" || c=="go back" || c=="home" || c=="go home" || c=="recents" || c=="recent apps" ||
    c=="scroll down" || c=="scroll up" || c.startsWith("tap ")-> {
