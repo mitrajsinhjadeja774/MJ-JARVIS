@@ -7,6 +7,7 @@ import android.os.*
 import android.speech.*
 import android.util.Log
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 /**
@@ -22,7 +23,10 @@ class JarvisListeningService : Service() {
  private var tts: TextToSpeech? = null
  private var ttsReady = false
  private var lastWakeAt = 0L
- private val restart = Runnable { if (active && wakeMode && !listening) listenOnce() }
+ private var awaitingCommand = false
+ private var greetingInProgress = false
+ private val greetingTimeout = Runnable { finishGreeting() }
+ private val restart = Runnable { if (active && wakeMode && !listening && !greetingInProgress) listenOnce() }
  private val channelId = "jarvis_listening"
  private val notificationId = 42
  private val handler = Handler(Looper.getMainLooper())
@@ -31,6 +35,7 @@ class JarvisListeningService : Service() {
   if (listening) {
    Log.w("JarvisVoice", "Speech recognition timed out after 10 seconds")
    finishListening("Waiting for Hey Jarvis…")
+   awaitingCommand = false
    scheduleRestart()
   }
  }
@@ -42,6 +47,11 @@ class JarvisListeningService : Service() {
     ttsReady = true
     tts?.language = Locale("en", "IN")
     tts?.setSpeechRate(0.95f)
+    tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+     override fun onStart(utteranceId: String?) {}
+     override fun onDone(utteranceId: String?) { handler.post { finishGreeting() } }
+     override fun onError(utteranceId: String?) { handler.post { finishGreeting() } }
+    })
    }
   }
   (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(
@@ -87,14 +97,15 @@ class JarvisListeningService : Service() {
  }
 
  private fun listenOnce() {
-  if (!active || listening) return
+  if (!active || listening || greetingInProgress) return
   if (!SpeechRecognizer.isRecognitionAvailable(this)) return
   listening = true
   lastStatus = "Listening…"
   refreshNotification()
   handler.postDelayed(timeout, 10000)
   recognizer?.destroy()
-  recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+  recognizer = if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(this))
+   SpeechRecognizer.createOnDeviceSpeechRecognizer(this) else SpeechRecognizer.createSpeechRecognizer(this)
   recognizer?.setRecognitionListener(object : RecognitionListener {
    override fun onReadyForSpeech(params: Bundle?) {}
    override fun onBeginningOfSpeech() {}
@@ -105,13 +116,17 @@ class JarvisListeningService : Service() {
     Log.w("JarvisVoice", "SpeechRecognizer error code: $error")
     finishListening("Recognition error $error.")
     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_CLIENT) { wakeMode = false }
-    else scheduleRestart()
+    else { awaitingCommand = false; scheduleRestart() }
    }
    override fun onResults(results: Bundle?) {
     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
     Log.i("JarvisVoice", "Recognition returned; characters: ${phrase.length}")
     finishListening(if (phrase.isBlank()) "No words recognized." else "Heard command. Processing…")
-    if (wakeMode) {
+    if (wakeMode && awaitingCommand) {
+     awaitingCommand = false
+     if (phrase.isNotBlank()) handle(phrase)
+     scheduleRestart()
+    } else if (wakeMode) {
      val normalized = phrase.lowercase(Locale.ROOT)
      if (normalized.contains("hey jarvis")) {
       val command = phrase.substring(normalized.indexOf("hey jarvis") + "hey jarvis".length).trim().trimStart(',', ' ')
@@ -120,7 +135,10 @@ class JarvisListeningService : Service() {
        lastStatus = getSharedPreferences("jarvis", MODE_PRIVATE).getString("greeting", "Yes Mitraj Sir, how can I help you?") ?: "Yes Mitraj Sir, how can I help you?"
        if (SystemClock.elapsedRealtime() - lastWakeAt > 3000L) {
         lastWakeAt = SystemClock.elapsedRealtime()
-        if (ttsReady) tts?.speak(lastStatus, TextToSpeech.QUEUE_FLUSH, null, "wake_greeting")
+        greetingInProgress = true
+        handler.postDelayed(greetingTimeout, 8000L)
+        if (!ttsReady || tts?.speak(lastStatus, TextToSpeech.QUEUE_FLUSH, null, "wake_greeting") != TextToSpeech.SUCCESS) finishGreeting()
+        return
        }
       }
      }
@@ -140,6 +158,17 @@ class JarvisListeningService : Service() {
    Log.e("JarvisVoice", "Unable to start recognition", e)
    finishListening("Could not start voice recognition.")
   }
+ }
+
+ private fun finishGreeting() {
+  if (!greetingInProgress) return
+  greetingInProgress = false
+  handler.removeCallbacks(greetingTimeout)
+  if (!active || !wakeMode) return
+  awaitingCommand = true
+  retries = 0
+  handler.removeCallbacks(restart)
+  handler.postDelayed(restart, 350L)
  }
 
  private fun scheduleRestart() {
@@ -179,6 +208,10 @@ class JarvisListeningService : Service() {
  private fun stopSession() {
   active = false
   wakeMode = false
+  awaitingCommand = false
+  greetingInProgress = false
+  handler.removeCallbacks(greetingTimeout)
+  tts?.stop()
   handler.removeCallbacks(restart)
   handler.removeCallbacks(timeout)
   listening = false
@@ -189,7 +222,7 @@ class JarvisListeningService : Service() {
   stopSelf()
  }
  override fun onBind(intent: Intent?) = null
- override fun onDestroy() { active = false; handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
+ override fun onDestroy() { active = false; handler.removeCallbacks(greetingTimeout); handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
  companion object {
   const val ACTION_WAKE = "com.mj.jarvis.WAKE_MODE"
   const val ACTION_STOP = "com.mj.jarvis.STOP_LISTENING"
