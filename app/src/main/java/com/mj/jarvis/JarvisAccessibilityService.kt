@@ -38,6 +38,14 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun launchSystem(intent: Intent): String {
+        if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return "Unlock your phone first."
+        return try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Done"
+        } catch (e: Exception) { "System action unavailable." }
+    }
+
     private fun launchApp(requested: String): String {
         if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return "Unlock your phone to open an app."
         val name = requested.trim().lowercase(Locale.ROOT)
@@ -86,6 +94,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile private var instance: JarvisAccessibilityService? = null
 
         fun execute(command: String): Boolean = instance?.runUiCommand(command) ?: false
+        fun openSystem(intent: Intent): String = instance?.launchSystem(intent) ?: "Enable JARVIS Screen Control first."
         fun openApp(name: String): String = instance?.launchApp(name) ?: "Enable JARVIS Screen Control in Accessibility settings."
         fun isEnabled(): Boolean = instance != null
     }
