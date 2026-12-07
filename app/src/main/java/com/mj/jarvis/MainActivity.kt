@@ -27,7 +27,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.6 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.7 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
   val tags = arrayOf("gu-IN", "hi-IN", "en-IN")
@@ -39,6 +39,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { prefs.edit().putString("voice_language", tags[position]).apply() }
    }
   })
+  root.addView(Button(this).apply { text="ALLOW CONTACTS"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 22) } })
+  root.addView(Button(this).apply { text="ENABLE NOTIFICATION ACCESS"; setOnClickListener { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } })
   root.addView(Button(this).apply { text="ALLOW FLASHLIGHT"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 21) } })
   root.addView(Button(this).apply { text="TALK TO JARVIS"; setOnClickListener { listen() } })
   root.addView(Button(this).apply { text="START HEY JARVIS MODE"; setOnClickListener { startWakeMode() } })
