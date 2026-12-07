@@ -249,7 +249,7 @@ class JarvisListeningService : Service() {
    message == "Done" && locale.language == "hi" -> "हो गया"
    else -> message
   }
-  val spokenLocale = if (localized == message) Locale("en", "IN") else locale
+  val spokenLocale = when { localized.any { it in '\u0A80'..'\u0AFF' } -> Locale("gu", "IN"); localized.any { it in '\u0900'..'\u097F' } -> Locale("hi", "IN"); else -> Locale("en", "IN") }
   if ((tts?.setLanguage(spokenLocale) ?: -1) < 0) { finishReply(); return }
   handler.postDelayed(replyTimeout, 10000L)
   if (tts?.speak(localized, TextToSpeech.QUEUE_FLUSH, null, "command_reply") != TextToSpeech.SUCCESS) finishReply()
@@ -413,7 +413,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun handle(raw: String) {
-  val c = normalizeCommand(raw)
+  val c = JarvisBrain.normalize(normalizeCommand(raw))
   val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
   if (lang != null) {
    getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("voice_language", lang).apply()
@@ -425,6 +425,7 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  JarvisBrain.answer(this, raw)?.let { reply(it); return }
   schedulerCommand(raw, c)?.let { reply(it); return }
   communicationCommand(raw, c)?.let { reply(it); return }
   phoneCommand(c)?.let { reply(it); return }
@@ -438,7 +439,7 @@ class JarvisListeningService : Service() {
    val success = JarvisAccessibilityService.execute(c)
    reply(if (success) "Done" else "Command failed. Check Screen Control permission.")
   } else {
-   reply("Unsupported command. Try Go Home or Go Back.")
+   reply("I do not know that yet. Try asking the time, or say help.")
   }
  }
 
