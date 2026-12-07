@@ -27,6 +27,7 @@ class JarvisListeningService : Service() {
  private var retries = 0
  private var recognitionGeneration = 0
  private var preferOnDevice = true
+ private var lastRecognitionError = 0
  private var tts: TextToSpeech? = null
  private var ttsReady = false
  private var lastWakeAt = 0L
@@ -79,7 +80,7 @@ class JarvisListeningService : Service() {
     startForeground(notificationId, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
    else startForeground(notificationId, notification())
   }
-  if (intent?.action == ACTION_WAKE) { wakeMode = true; retries = 0; listenOnce() }
+  if (intent?.action == ACTION_WAKE) { wakeMode = true; retries = 0; lastRecognitionError = 0; handler.removeCallbacks(restart); listenOnce() }
   if (intent?.action == ACTION_SPEAK) {
    wakeMode = false
    awaitingCommand = false
@@ -142,6 +143,7 @@ class JarvisListeningService : Service() {
    override fun onEndOfSpeech() {}
    override fun onError(error: Int) {
     if (generation != recognitionGeneration || !active || !listening) return
+    lastRecognitionError = error
     Log.w("JarvisVoice", "SpeechRecognizer error code: $error")
     if (error == 12 || error == 13) preferOnDevice = false
     finishListening("Recognition error $error.")
@@ -151,6 +153,7 @@ class JarvisListeningService : Service() {
    override fun onResults(results: Bundle?) {
     if (generation != recognitionGeneration || !active || !listening) return
     retries = 0
+    lastRecognitionError = 0
     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
     Log.i("JarvisVoice", "Recognition returned; characters: ${phrase.length}")
     finishListening(if (phrase.isBlank()) "No words recognized." else "Heard command. Processing…")
@@ -211,7 +214,8 @@ class JarvisListeningService : Service() {
   if (!wakeMode || !active || replyInProgress) return
   handler.removeCallbacks(restart)
   retries = (retries + 1).coerceAtMost(6)
-  handler.postDelayed(restart, (5000L * retries).coerceAtMost(30000L))
+  val delay = if (lastRecognitionError == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || lastRecognitionError == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) (10000L * retries).coerceAtMost(60000L) else (5000L * retries).coerceAtMost(30000L)
+  handler.postDelayed(restart, delay)
  }
 
  private fun finishListening(message: String) {
@@ -266,6 +270,19 @@ class JarvisListeningService : Service() {
  }
 
  private fun phoneCommand(c: String): String? {
+  val cameraAction = when(c) {
+   "open camera", "take photo", "take a photo", "ફોટો પાડો", "फोटो खींचो" -> android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+   "record video", "open video camera", "વિડિયો બનાવો", "वीडियो बनाओ" -> android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA
+   else -> null
+  }
+  if (cameraAction != null) {
+   val result = JarvisAccessibilityService.openSystem(Intent(cameraAction))
+   return if (result == "Done") "Camera opened. Use the shutter or record button." else result
+  }
+  if (c == "camera tips" || c == "photo tips") return "Keep the lens clean, face the light, and hold the phone steady."
+  if (c == "open battery settings" || c == "battery optimization") return JarvisAccessibilityService.openSystem(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+  if (c == "open app settings") return JarvisAccessibilityService.openSystem(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + packageName)))
+
   val settings = when(c) {
    "open settings", "settings", "સેટિંગ્સ ખોલો", "सेटिंग्स खोलो" -> Settings.ACTION_SETTINGS
    "open wifi", "open wi-fi", "wifi settings", "wi-fi settings", "open wifi settings", "wifi on", "wifi off" -> Settings.ACTION_WIFI_SETTINGS
