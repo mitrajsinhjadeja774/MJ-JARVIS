@@ -27,9 +27,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.7 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.8 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
+  root.addView(Switch(this).apply { text="Confirm before opening WhatsApp draft"; isChecked=prefs.getBoolean("confirm_draft",true); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("confirm_draft",checked).apply() } })
+  root.addView(Switch(this).apply { text="Sleep mode (missed call alerts)"; isChecked=prefs.getBoolean("sleep_mode",false); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("sleep_mode",checked).apply() } })
+  root.addView(Button(this).apply { text="ALLOW REMINDER NOTIFICATIONS"; setOnClickListener { if(android.os.Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),23) else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName)) } })
   val tags = arrayOf("gu-IN", "hi-IN", "en-IN")
   root.addView(Spinner(this).apply {
    adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Gujarati", "Hindi", "English"))
