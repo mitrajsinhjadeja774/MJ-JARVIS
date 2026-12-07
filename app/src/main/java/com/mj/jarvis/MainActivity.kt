@@ -27,9 +27,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.5.6 (Wake Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
+  val tags = arrayOf("gu-IN", "hi-IN", "en-IN")
+  root.addView(Spinner(this).apply {
+   adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arrayOf("Gujarati", "Hindi", "English"))
+   setSelection(tags.indexOf(prefs.getString("voice_language", "gu-IN")).coerceAtLeast(0))
+   onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+    override fun onNothingSelected(parent: AdapterView<*>?) {}
+    override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { prefs.edit().putString("voice_language", tags[position]).apply() }
+   }
+  })
+  root.addView(Button(this).apply { text="ALLOW FLASHLIGHT"; setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 21) } })
   root.addView(Button(this).apply { text="TALK TO JARVIS"; setOnClickListener { listen() } })
   root.addView(Button(this).apply { text="START HEY JARVIS MODE"; setOnClickListener { startWakeMode() } })
   root.addView(Button(this).apply { text="ENABLE NOTIFICATION VOICE CONTROL"; setOnClickListener { startBackgroundListening() } })
@@ -45,7 +55,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   root.addView(Button(this).apply { text="Save greeting"; setOnClickListener { val v=greeting.text.toString().trim(); if(v.isNotEmpty()){prefs.edit().putString("greeting",v).apply(); speak("Greeting saved")} } })
   root.addView(Button(this).apply { text="Reset greeting"; setOnClickListener { prefs.edit().remove("greeting").apply(); greeting.setText(defaultGreeting); speak("Greeting reset") } })
   root.addView(TextView(this).apply { text="Also try: open Chrome, WhatsApp, YouTube, alarm, Wi-Fi, Bluetooth, or call [number]"; setPadding(0,18,0,0) })
-  setContentView(root)
+  setContentView(ScrollView(this).apply { addView(root) })
   if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),20)
   speak(prefs.getString("greeting",defaultGreeting) ?: defaultGreeting)
  }
@@ -78,7 +88,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
    override fun onPartialResults(b:Bundle?){}
    override fun onEvent(t:Int,b:Bundle?){}
   })
-  recognizer?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply { putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,Locale.getDefault().toLanguageTag());putExtra(RecognizerIntent.EXTRA_PROMPT,"Speak to JARVIS") })
+  recognizer?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply { putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);putExtra(RecognizerIntent.EXTRA_LANGUAGE,prefs.getString("voice_language", "gu-IN") ?: "gu-IN");putExtra(RecognizerIntent.EXTRA_PROMPT,"Speak to JARVIS") })
  }
 
  private fun command(raw:String) {
