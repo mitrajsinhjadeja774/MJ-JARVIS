@@ -27,16 +27,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.6.1 (AI Brain Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.6.2 (AI Brain Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
+  root.addView(Switch(this).apply { text="Require verified speaker (blocks voice commands until verification is implemented)"; isChecked=prefs.getBoolean("require_verified_speaker",false); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("require_verified_speaker",checked).apply(); stopService(Intent(this@MainActivity,JarvisListeningService::class.java)) } })
+  root.addView(Button(this).apply { text="CLEAR AI SESSION AND DISABLE ONLINE AI"; setOnClickListener { prefs.edit().putBoolean("online_ai",false).putBoolean("ai_memory",false).remove("ai_client_token").apply(); stopService(Intent(this@MainActivity,JarvisListeningService::class.java)); recreate() } })
   val endpoint = EditText(this).apply { hint="Your trusted HTTPS AI backend URL"; setText(prefs.getString("ai_endpoint","")); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
   root.addView(endpoint)
+  val token = EditText(this).apply { hint="Private gateway access token"; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+  root.addView(token)
   root.addView(Button(this).apply { text="SAVE AI BACKEND"; setOnClickListener {
    val value=endpoint.text.toString().trim()
    val url=try { java.net.URL(value) } catch(e:Exception) { null }
    if(url!=null && url.protocol=="https" && url.host.isNotBlank() && url.userInfo==null && url.query==null && url.ref==null) {
-    prefs.edit().putString("ai_endpoint",value).putBoolean("online_ai",false).apply()
+    prefs.edit().putString("ai_endpoint",value).putString("ai_client_token",token.text.toString().trim()).putBoolean("online_ai",false).apply()
     status.text="Backend saved. Reopen settings and enable Online AI."
     recreate()
    } else status.text="Enter a trusted HTTPS endpoint without credentials."
@@ -115,6 +119,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
  }
 
  private fun command(raw:String) {
+  if(prefs.getBoolean("require_verified_speaker",false)){speak("Speaker verification is not available yet. Voice commands are blocked.");return}
   JarvisBrain.answer(this, raw)?.let { speak(it); return }
   val c=JarvisBrain.normalize(raw)
   when {
