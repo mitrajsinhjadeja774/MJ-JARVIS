@@ -6,6 +6,11 @@ import android.content.pm.ServiceInfo
 import android.os.*
 import android.speech.*
 import android.util.Log
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraCharacteristics
+import android.media.AudioManager
+import android.provider.Settings
+import android.provider.AlarmClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -55,7 +60,7 @@ class JarvisListeningService : Service() {
     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
      override fun onStart(utteranceId: String?) {}
      override fun onDone(utteranceId: String?) { handler.post { if (utteranceId == "wake_greeting") finishGreeting() else if (utteranceId == "command_reply") finishReply() } }
-     override fun onError(utteranceId: String?) { handler.post { finishGreeting() } }
+     override fun onError(utteranceId: String?) { handler.post { if (utteranceId == "wake_greeting") finishGreeting() else if (utteranceId == "command_reply") finishReply() } }
     })
    }
   }
@@ -260,6 +265,53 @@ class JarvisListeningService : Service() {
   return value
  }
 
+ private fun phoneCommand(c: String): String? {
+  val settings = when(c) {
+   "open settings", "settings", "સેટિંગ્સ ખોલો", "सेटिंग्स खोलो" -> Settings.ACTION_SETTINGS
+   "open wifi", "open wi-fi", "wifi settings", "wi-fi settings", "open wifi settings", "wifi on", "wifi off" -> Settings.ACTION_WIFI_SETTINGS
+   "open bluetooth", "bluetooth settings", "open bluetooth settings", "bluetooth on", "bluetooth off" -> Settings.ACTION_BLUETOOTH_SETTINGS
+   else -> null
+  }
+  if (settings != null) return JarvisAccessibilityService.openSystem(Intent(settings))
+  if (c == "flashlight on" || c == "flashlight off" || c == "torch on" || c == "torch off" || c == "ટોર્ચ ચાલુ કરો" || c == "ટોર્ચ બંધ કરો" || c == "टॉर्च चालू करो" || c == "टॉर्च बंद करो") {
+   if (checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) return "Allow camera permission in JARVIS first."
+   return try {
+    val camera = getSystemService(CameraManager::class.java)
+    val id = camera.cameraIdList.firstOrNull { camera.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: return "Flashlight unavailable."
+    val on = c.endsWith(" on") || c.contains("ચાલુ") || c.contains("चालू")
+    camera.setTorchMode(id, on)
+    "Done"
+   } catch (e: Exception) { "Flashlight unavailable." }
+  }
+  if (c in listOf("volume up", "volume down", "volume mute", "volume unmute")) {
+   return try {
+    val audio = getSystemService(AudioManager::class.java)
+    val direction = when(c) { "volume up" -> AudioManager.ADJUST_RAISE; "volume down" -> AudioManager.ADJUST_LOWER; "volume mute" -> AudioManager.ADJUST_MUTE; else -> AudioManager.ADJUST_UNMUTE }
+    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+    "Done"
+   } catch (e: Exception) { "Volume control unavailable." }
+  }
+  if (c == "open alarms" || c == "open alarm") return JarvisAccessibilityService.openSystem(Intent(AlarmClock.ACTION_SHOW_ALARMS))
+  val alarm = Regex("^set alarm (?:at )?(\\d{1,2}):(\\d{2})(?:\\s*(am|pm))?$").matchEntire(c)
+  if (alarm != null) {
+   var hour = alarm.groupValues[1].toInt()
+   val minute = alarm.groupValues[2].toInt()
+   val period = alarm.groupValues[3]
+   if (minute !in 0..59 || (period.isEmpty() && hour !in 0..23) || (period.isNotEmpty() && hour !in 1..12)) return "Invalid alarm time."
+   if (period.isNotEmpty()) hour = hour % 12 + if (period == "pm") 12 else 0
+   return JarvisAccessibilityService.openSystem(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute).putExtra(AlarmClock.EXTRA_SKIP_UI, false))
+  }
+  val timer = Regex("^set timer (?:for )?(\\d{1,5}) (seconds?|minutes?|hours?)$").matchEntire(c)
+  if (timer != null) {
+   val amount = timer.groupValues[1].toInt()
+   val unit = timer.groupValues[2]
+   val seconds = amount * when { unit.startsWith("hour") -> 3600; unit.startsWith("minute") -> 60; else -> 1 }
+   if (seconds !in 1..86400) return "Choose a timer between one second and 24 hours."
+   return JarvisAccessibilityService.openSystem(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, false))
+  }
+  return null
+ }
+
  private fun handle(raw: String) {
   val c = normalizeCommand(raw)
   val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
@@ -273,6 +325,7 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  phoneCommand(c)?.let { reply(it); return }
   if (c.startsWith("open ") || c.startsWith("launch ")) {
    reply(JarvisAccessibilityService.openApp(c.substringAfter(' ').trim()))
    return
