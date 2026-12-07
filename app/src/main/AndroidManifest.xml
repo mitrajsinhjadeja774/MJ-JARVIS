@@ -19,6 +19,7 @@
   <package android:name="com.whatsapp"/>
  </queries>
  <application android:allowBackup="false" android:usesCleartextTraffic="false" android:label="M.J. JARVIS" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
+  <activity android:name=".VoiceEnrollmentActivity" android:exported="false"/>
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>
