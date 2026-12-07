@@ -1,6 +1,9 @@
 package com.mj.jarvis
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.app.KeyguardManager
+import java.util.Locale
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -35,6 +38,24 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun launchApp(requested: String): String {
+        if (getSystemService(KeyguardManager::class.java).isDeviceLocked) return "Unlock your phone to open an app."
+        val name = requested.trim().lowercase(Locale.ROOT)
+        if (name.isBlank()) return "Say which app to open."
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+        val exact = apps.filter { it.loadLabel(packageManager).toString().trim().lowercase(Locale.ROOT) == name }
+        val matches = (if (exact.isNotEmpty()) exact else apps.filter { it.loadLabel(packageManager).toString().lowercase(Locale.ROOT).contains(name) }).distinctBy { it.activityInfo.packageName }
+        if (matches.isEmpty()) return "App not found: $requested"
+        if (matches.size != 1) return "Multiple apps match. Say the exact app name."
+        val match = matches.first()
+        val intent = packageManager.getLaunchIntentForPackage(match.activityInfo.packageName) ?: return "App cannot be opened."
+        return try {
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "Opening ${match.loadLabel(packageManager)}"
+        } catch (e: Exception) { "Android blocked app launch." }
+    }
+
     private fun scroll(node: AccessibilityNodeInfo, forward: Boolean): Boolean {
         if (node.isScrollable) {
             val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
@@ -65,6 +86,7 @@ class JarvisAccessibilityService : AccessibilityService() {
         @Volatile private var instance: JarvisAccessibilityService? = null
 
         fun execute(command: String): Boolean = instance?.runUiCommand(command) ?: false
+        fun openApp(name: String): String = instance?.launchApp(name) ?: "Enable JARVIS Screen Control in Accessibility settings."
         fun isEnabled(): Boolean = instance != null
     }
 }
