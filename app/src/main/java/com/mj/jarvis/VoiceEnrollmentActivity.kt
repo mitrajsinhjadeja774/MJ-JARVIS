@@ -6,8 +6,6 @@ import android.media.AudioFormat
 import android.media.MediaRecorder
 import android.widget.*
 import android.content.Intent
-import java.io.File
-import java.io.DataOutputStream
 
 class VoiceEnrollmentActivity:Activity(){
  private var recording=false
@@ -16,8 +14,8 @@ class VoiceEnrollmentActivity:Activity(){
  private lateinit var record:Button
  private lateinit var erase:Button
  private lateinit var consent:CheckBox
- private fun folder()=File(noBackupFilesDir,"voice_samples").apply{mkdirs()}
- private fun count()=(1..3).count{File(folder(),"sample_$it.pcm").length()==96000L}
+ private val store by lazy { VoiceSampleStore(this) }
+ private fun count()=store.count()
  override fun onCreate(state:Bundle?){
   super.onCreate(state)
   stopService(Intent(this,JarvisListeningService::class.java))
@@ -28,21 +26,21 @@ class VoiceEnrollmentActivity:Activity(){
   root.addView(consent)
   record=Button(this).apply{text="RECORD 3 SECOND SAMPLE";setOnClickListener{capture()}}
   root.addView(record)
-  erase=Button(this).apply{text="DELETE ALL VOICE SAMPLES";setOnClickListener{folder().listFiles()?.forEach{it.delete()};status.text="Samples deleted."}}
+  erase=Button(this).apply{text="DELETE ALL VOICE SAMPLES";setOnClickListener{store.clear();status.text="Samples deleted."}}
   root.addView(erase)
   setContentView(root)
  }
  private fun capture(){
   if(recording || !consent.isChecked){status.text="Consent required.";return}
   if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO),1);return}
-  val slot=(1..3).firstOrNull{File(folder(),"sample_$it.pcm").length()!=96000L} ?: run{status.text="Three samples saved. Verification not available yet.";return}
+  val slot=(1..3).firstOrNull{!store.has(it)} ?: run{status.text="Three samples saved. Verification not available yet.";return}
   recording=true;cancelled=false;record.isEnabled=false;erase.isEnabled=false
   status.text="Recording now: say Hey Jarvis naturally."
   Thread{
    var audio:AudioRecord?=null
    val pcm=ShortArray(48000)
    var saved=false
-   val temp=File(folder(),"pending.pcm")
+   var issue:String?=null
    try{
     val min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
     require(min>0)
@@ -57,13 +55,13 @@ class VoiceEnrollmentActivity:Activity(){
      offset+=n
     }
     if(offset==pcm.size && !cancelled){
-     DataOutputStream(temp.outputStream().buffered()).use{out->pcm.forEach{out.writeByte(it.toInt() and 255);out.writeByte((it.toInt() shr 8) and 255)}}
-     synchronized(this){if(!cancelled)saved=temp.renameTo(File(folder(),"sample_$slot.pcm"))}
+     issue=VoiceQuality.issue(pcm)
+     synchronized(this){if(!cancelled && issue==null)saved=store.save(slot,pcm)}
     }
    }catch(e:Exception){}finally{
     try{audio?.stop()}catch(e:Exception){}
-    audio?.release();pcm.fill(0);temp.delete()
-    runOnUiThread{recording=false;if(!isDestroyed){record.isEnabled=true;erase.isEnabled=true;status.text=if(saved)"Saved locally: "+count()+"/3. Verification pending." else "Recording cancelled or unavailable."}}
+    audio?.release();pcm.fill(0)
+    runOnUiThread{recording=false;if(!isDestroyed){record.isEnabled=true;erase.isEnabled=true;status.text=if(saved)"Saved locally: "+count()+"/3. Verification pending." else issue ?: "Recording cancelled or unavailable."}}
    }
   }.start()
  }
