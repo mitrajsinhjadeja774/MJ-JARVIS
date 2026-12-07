@@ -351,6 +351,10 @@ class JarvisListeningService : Service() {
    val body = raw.substring(raw.lowercase(Locale.ROOT).indexOf(" message ") + 9).trim()
    val number = contactNumber(name) ?: return "Contact not found, ambiguous, or contacts permission missing."
    if (!number.startsWith("+") || body.isBlank()) return "Use a contact saved with international country code and a nonempty message."
+   if (!getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("confirm_draft", true)) {
+    val uri = android.net.Uri.parse("https://wa.me/" + number.filter { it.isDigit() }).buildUpon().appendQueryParameter("text", body).build()
+    return JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+   }
    pendingDraft = Pair(number.filter { it.isDigit() }, body)
    draftExpires = SystemClock.elapsedRealtime() + 30000L
    return "Draft for $name: $body. Say Hey Jarvis confirm message, or cancel."
@@ -374,6 +378,23 @@ class JarvisListeningService : Service() {
   return null
  }
 
+ private fun schedulerCommand(raw: String, c: String): String? {
+  val prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
+  if (c == "sleep mode on" || c == "sleep mode off") {
+   prefs.edit().putBoolean("sleep_mode", c.endsWith(" on")).apply()
+   return "Done"
+  }
+  val reminder = Regex("^remind me in (\\d{1,5}) minutes? (.+)$", RegexOption.IGNORE_CASE).matchEntire(raw.trim())
+  if (reminder != null) return JarvisTaskReceiver.schedule(this, reminder.groupValues[1].toInt(), reminder.groupValues[2])
+  val scheduled = Regex("^schedule whatsapp (.+?) in (\\d{1,5}) minutes? message (.+)$", RegexOption.IGNORE_CASE).matchEntire(raw.trim())
+  if (scheduled != null) {
+   val number = contactNumber(scheduled.groupValues[1]) ?: return "Contact not found or ambiguous."
+   if (!number.startsWith("+")) return "Save contact with international country code."
+   return JarvisTaskReceiver.schedule(this, scheduled.groupValues[2].toInt(), scheduled.groupValues[3], number.filter { it.isDigit() })
+  }
+  return null
+ }
+
  private fun handle(raw: String) {
   val c = normalizeCommand(raw)
   val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
@@ -387,6 +408,7 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  schedulerCommand(raw, c)?.let { reply(it); return }
   communicationCommand(raw, c)?.let { reply(it); return }
   phoneCommand(c)?.let { reply(it); return }
   if (c.startsWith("open ") || c.startsWith("launch ")) {
