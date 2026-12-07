@@ -312,6 +312,68 @@ class JarvisListeningService : Service() {
   return null
  }
 
+ private var pendingDraft: Pair<String, String>? = null
+ private var draftExpires = 0L
+
+ private fun contactNumber(name: String): String? {
+  if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null
+  val numbers = mutableSetOf<String>()
+  return try {
+   contentResolver.query(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+    arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { cursor ->
+    while (cursor.moveToNext()) if (cursor.getString(0)?.trim()?.equals(name.trim(), ignoreCase = true) == true) {
+     cursor.getString(1)?.filter { it.isDigit() || it == '+' }?.takeIf { it.isNotBlank() }?.let { numbers.add(it) }
+    }
+   }
+   numbers.singleOrNull()
+  } catch (e: Exception) { null }
+ }
+
+ private fun communicationCommand(raw: String, c: String): String? {
+  if (pendingDraft != null) {
+   val draft = pendingDraft
+   pendingDraft = null
+   if (c == "cancel" || c == "cancel message") return "Draft cancelled."
+   if (c == "confirm message" && SystemClock.elapsedRealtime() <= draftExpires && draft != null) {
+    val uri = android.net.Uri.parse("https://wa.me/" + draft.first).buildUpon().appendQueryParameter("text", draft.second).build()
+    return JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
+   }
+   if (c == "confirm message") return "Draft expired."
+  }
+  if (c == "confirm message") return "No pending draft."
+  if (c.startsWith("call ")) {
+   val name = c.removePrefix("call ").trim()
+   val number = contactNumber(name) ?: return "Contact not found, ambiguous, or contacts permission missing."
+   return JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)))
+  }
+  if (c.startsWith("whatsapp ") && c.contains(" message ")) {
+   val name = c.removePrefix("whatsapp ").substringBefore(" message ").trim()
+   val body = raw.substring(raw.lowercase(Locale.ROOT).indexOf(" message ") + 9).trim()
+   val number = contactNumber(name) ?: return "Contact not found, ambiguous, or contacts permission missing."
+   if (!number.startsWith("+") || body.isBlank()) return "Use a contact saved with international country code and a nonempty message."
+   pendingDraft = Pair(number.filter { it.isDigit() }, body)
+   draftExpires = SystemClock.elapsedRealtime() + 30000L
+   return "Draft for $name: $body. Say Hey Jarvis confirm message, or cancel."
+  }
+  if (c == "read notifications") return JarvisNotificationService.readSummary()
+  val key = when(c) {
+   "play music" -> android.view.KeyEvent.KEYCODE_MEDIA_PLAY
+   "pause music" -> android.view.KeyEvent.KEYCODE_MEDIA_PAUSE
+   "next song" -> android.view.KeyEvent.KEYCODE_MEDIA_NEXT
+   "previous song" -> android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS
+   else -> null
+  }
+  if (key != null) {
+   return try {
+    val audio = getSystemService(android.media.AudioManager::class.java)
+    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key))
+    audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, key))
+    "Music command requested."
+   } catch (e: Exception) { "Music control unavailable." }
+  }
+  return null
+ }
+
  private fun handle(raw: String) {
   val c = normalizeCommand(raw)
   val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
@@ -325,6 +387,7 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  communicationCommand(raw, c)?.let { reply(it); return }
   phoneCommand(c)?.let { reply(it); return }
   if (c.startsWith("open ") || c.startsWith("launch ")) {
    reply(JarvisAccessibilityService.openApp(c.substringAfter(' ').trim()))
@@ -341,6 +404,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun stopSession() {
+  pendingDraft = null
   active = false
   wakeMode = false
   awaitingCommand = false
