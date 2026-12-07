@@ -33,7 +33,8 @@ class JarvisListeningService : Service() {
  private var lastRecognitionError = 0
  private var tts: TextToSpeech? = null
  private var ttsReady = false
- private var lastWakeAt = 0L
+ private var lastWakeAt = -3001L
+ private var followUp = false
  private var awaitingCommand = false
  private var greetingInProgress = false
  private var replyInProgress = false
@@ -85,6 +86,7 @@ class JarvisListeningService : Service() {
   }
   if (intent?.action == ACTION_WAKE) { if (aiBusy || replyInProgress || greetingInProgress) return START_NOT_STICKY; wakeMode = true; retries = 0; lastRecognitionError = 0; handler.removeCallbacks(restart); listenOnce() }
   if (intent?.action == ACTION_SPEAK) {
+   followUp = false
    aiGeneration++
    aiBusy = false
    wakeMode = false
@@ -125,6 +127,9 @@ class JarvisListeningService : Service() {
 
  private fun listenOnce() {
   if (!active || listening || greetingInProgress || replyInProgress || aiBusy) return
+  if (wakeMode && !awaitingCommand && getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("local_wake_only", true) && (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this) || !preferOnDevice)) {
+   wakeMode = false; lastStatus = "Local wake recognition unavailable. Use Talk or enable network wake in settings."; refreshNotification(); return
+  }
   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
    lastStatus = "Speech recognition unavailable."
    refreshNotification()
@@ -162,7 +167,7 @@ class JarvisListeningService : Service() {
     Log.i("JarvisVoice", "Recognition returned; characters: ${phrase.length}")
     finishListening(if (phrase.isBlank()) "No words recognized." else "Heard command. Processing…")
     if (phrase.isBlank()) { awaitingCommand = false; scheduleRestart(); return }
-    if (wakeMode && awaitingCommand) {
+    if (awaitingCommand) {
      awaitingCommand = false
      if (phrase.isNotBlank()) handle(phrase)
      scheduleRestart()
@@ -217,7 +222,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun scheduleRestart() {
-  if (!wakeMode || !active || replyInProgress || aiBusy) return
+  if (!wakeMode || !active || replyInProgress || aiBusy || greetingInProgress) return
   handler.removeCallbacks(restart)
   retries = (retries + 1).coerceAtMost(6)
   val delay = if (lastRecognitionError == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || lastRecognitionError == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) (10000L * retries).coerceAtMost(60000L) else (5000L * retries).coerceAtMost(30000L)
@@ -238,13 +243,13 @@ class JarvisListeningService : Service() {
   if (!replyInProgress) return
   replyInProgress = false
   handler.removeCallbacks(replyTimeout)
-  scheduleRestart()
+  if (followUp && active) { followUp=false; awaitingCommand=true; handler.postDelayed({listenOnce()},350L) } else scheduleRestart()
  }
 
  private fun reply(message: String) {
-  lastStatus = message
+  lastStatus = if (message.startsWith("Draft for ")) "WhatsApp draft awaiting confirmation" else "Command response ready"
   refreshNotification()
-  if (!active || !ttsReady) return
+  if (!active || !ttsReady) { if(followUp){followUp=false;awaitingCommand=true;handler.postDelayed({listenOnce()},350L)}; return }
   handler.removeCallbacks(restart)
   replyInProgress = true
   val locale = Locale.forLanguageTag(languageTag())
@@ -366,7 +371,7 @@ class JarvisListeningService : Service() {
   if (c == "confirm message") return "No pending draft."
   if (c.startsWith("call ")) {
    val name = c.removePrefix("call ").trim()
-   val number = contactNumber(name) ?: return "Contact not found, ambiguous, or contacts permission missing."
+   val number = name.takeIf { it.matches(Regex("[+0-9][0-9 +()-]{2,20}")) }?.filter { it.isDigit() || it=='+' } ?: contactNumber(name) ?: return "Contact not found, ambiguous, or contacts permission missing."
    return JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_DIAL, android.net.Uri.fromParts("tel", number, null)))
   }
   if (c.startsWith("whatsapp ") && c.contains(" message ")) {
@@ -379,6 +384,7 @@ class JarvisListeningService : Service() {
     return JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp"))
    }
    pendingDraft = Pair(number.filter { it.isDigit() }, body)
+   followUp = true
    draftExpires = SystemClock.elapsedRealtime() + 30000L
    return "Draft for $name: $body. Say Hey Jarvis confirm message, or cancel."
   }
@@ -420,6 +426,9 @@ class JarvisListeningService : Service() {
 
  private fun handle(raw: String) {
   val c = JarvisBrain.normalize(normalizeCommand(raw))
+  if (c in listOf("privacy mode on","stop listening","પ્રાઇવસી મોડ ચાલુ")) { stopSession(); return }
+  if (getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("require_verified_speaker", false)) { reply("Speaker verification is not available yet. Voice commands are blocked."); return }
+  if (getSystemService(KeyguardManager::class.java).isDeviceLocked) { reply("Unlock your phone to execute commands."); return }
   val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
   if (lang != null) {
    getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("voice_language", lang).apply()
@@ -427,14 +436,9 @@ class JarvisListeningService : Service() {
    reply("Done")
    return
   }
-  if (c.contains("privacy mode on") || c.contains("stop listening") || c.contains("પ્રાઇવસી મોડ ચાલુ")) {
-   stopSession()
-   return
-  }
-  if (getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("require_verified_speaker", false)) { reply("Speaker verification is not available yet. Voice commands are blocked."); return }
   if (c == "clear conversation") { onlineBrain.clear(); reply("Conversation cleared."); return }
-  if (c.startsWith("ask ai ")) {
-   val question = raw.trim().substringAfter(' ').substringAfter(' ').trim()
+  if (c.startsWith("ask ai ") || c.startsWith("એઆઈને પૂછો ") || c.startsWith("एआई से पूछो ")) {
+   val question = when { c.startsWith("એઆઈને પૂછો ") -> raw.trim().substringAfter("પૂછો "); c.startsWith("एआई से पूछो ") -> raw.trim().substringAfter("पूछो "); else -> raw.trim().substringAfter(' ').substringAfter(' ').trim() }
    if (question.isBlank()) { reply("Please ask a question."); return }
    JarvisBrain.answer(this, question)?.let { reply(it); return }
    if (!getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("online_ai", false)) { reply("Online AI is off. Local commands are available."); return }
@@ -458,6 +462,11 @@ class JarvisListeningService : Service() {
   schedulerCommand(raw, c)?.let { reply(it); return }
   communicationCommand(raw, c)?.let { reply(it); return }
   phoneCommand(c)?.let { reply(it); return }
+  if (c.startsWith("search for ") || c.startsWith("search web ")) {
+   val query = raw.trim().substringAfter(' ').substringAfter(' ').trim()
+   reply(JarvisAccessibilityService.openSystem(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search").buildUpon().appendQueryParameter("q",query).build())))
+   return
+  }
   if (c.startsWith("open ") || c.startsWith("launch ")) {
    reply(JarvisAccessibilityService.openApp(c.substringAfter(' ').trim()))
    return
@@ -477,6 +486,7 @@ class JarvisListeningService : Service() {
   aiGeneration++
   aiBusy = false
   pendingDraft = null
+  followUp = false
   active = false
   wakeMode = false
   awaitingCommand = false
