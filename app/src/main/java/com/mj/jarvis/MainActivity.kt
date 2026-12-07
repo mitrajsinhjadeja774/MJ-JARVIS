@@ -42,9 +42,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
    val value=endpoint.text.toString().trim()
    val url=try { java.net.URL(value) } catch(e:Exception) { null }
    if(url!=null && url.protocol=="https" && url.host.isNotBlank() && url.userInfo==null && url.query==null && url.ref==null) {
-    if(!JarvisSecrets.save(this,token.text.toString().trim())) { status.text="Credential not saved. Enter a token of at least 32 characters."; return@setOnClickListener }
+    if(!JarvisSecrets.save(this@MainActivity,token.text.toString().trim())) { status.text="Credential not saved. Enter a token of at least 32 characters."; return@setOnClickListener }
     prefs.edit().putString("ai_endpoint",value).putBoolean("online_ai",false).apply()
-    stopService(Intent(this,JarvisListeningService::class.java))
+    stopService(Intent(this@MainActivity,JarvisListeningService::class.java))
     status.text="Backend saved. Reopen settings and enable Online AI."
     recreate()
    } else status.text="Enter a trusted HTTPS endpoint without credentials."
