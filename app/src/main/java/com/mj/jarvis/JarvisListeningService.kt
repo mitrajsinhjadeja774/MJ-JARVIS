@@ -157,11 +157,11 @@ class JarvisListeningService : Service() {
    }
    override fun onResults(results: Bundle?) {
     if (generation != recognitionGeneration || !active || !listening) return
-    retries = 0
     lastRecognitionError = 0
     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
     Log.i("JarvisVoice", "Recognition returned; characters: ${phrase.length}")
     finishListening(if (phrase.isBlank()) "No words recognized." else "Heard command. Processing…")
+    if (phrase.isBlank()) { awaitingCommand = false; scheduleRestart(); return }
     if (wakeMode && awaitingCommand) {
      awaitingCommand = false
      if (phrase.isNotBlank()) handle(phrase)
@@ -170,6 +170,7 @@ class JarvisListeningService : Service() {
      val normalized = phrase.lowercase(Locale.ROOT).trim()
      val wake = listOf("hey jarvis", "હે જાર્વિસ", "હે જારવિસ", "हे जार्विस", "हे जारविस").firstOrNull { normalized == it || normalized.startsWith(it + " ") || normalized.startsWith(it + ",") }
      if (wake != null) {
+      retries = 0
       val command = phrase.trim().substring(wake.length).trim().trimStart(',', ' ')
       if (command.isNotEmpty()) handle(command)
       else {
