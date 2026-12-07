@@ -19,6 +19,8 @@ class JarvisOnlineBrain {
  fun ask(context:Context, question:String):String? {
   val prefs=context.getSharedPreferences("jarvis",Context.MODE_PRIVATE)
   if(!prefs.getBoolean("online_ai",false)) return null
+  val token=prefs.getString("ai_client_token","").orEmpty()
+  if(token.length < 32) return null
   val endpoint=prefs.getString("ai_endpoint","").orEmpty()
   val url=try { URL(endpoint) } catch(e:Exception) { return null }
   if(url.protocol!="https" || url.host.isBlank() || url.userInfo!=null || url.query!=null || url.ref!=null) return null
@@ -39,13 +41,15 @@ class JarvisOnlineBrain {
    connection.requestMethod="POST"
    connection.doOutput=true
    connection.setRequestProperty("Content-Type","application/json; charset=utf-8")
+   connection.setRequestProperty("Authorization","Bearer "+token)
    val payload=JSONObject().put("messages",messages).put("language",prefs.getString("voice_language","gu-IN"))
    connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
    if(connection.responseCode !in 200..299) return null
    val data=connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-    val chars=CharArray(8192)
-    val n=reader.read(chars)
-    if(n<0) "" else String(chars,0,n)
+    val buffer=CharArray(1024)
+    val out=StringBuilder()
+    while(true) { val n=reader.read(buffer); if(n<0) break; out.append(buffer,0,n); if(out.length>8192) throw java.io.IOException("Response too large") }
+    out.toString()
    }
    val answer=JSONObject(data).optString("answer").trim().take(1200)
    if(answer.isBlank()) null else {
