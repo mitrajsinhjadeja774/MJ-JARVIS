@@ -10,8 +10,8 @@ android {
         applicationId = "com.mj.jarvis"
         minSdk = 26
         targetSdk = 35
-        versionCode = 142
-        versionName = "1.4.2"
+        versionCode = 164
+        versionName = "1.6.4"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
