@@ -27,8 +27,11 @@ class JarvisListeningService : Service() {
  private var lastWakeAt = 0L
  private var awaitingCommand = false
  private var greetingInProgress = false
+ private var replyInProgress = false
+ private val replyTimeout = Runnable { finishReply() }
+ private fun languageTag() = getSharedPreferences("jarvis", MODE_PRIVATE).getString("voice_language", "gu-IN") ?: "gu-IN"
  private val greetingTimeout = Runnable { finishGreeting() }
- private val restart = Runnable { if (active && wakeMode && !listening && !greetingInProgress) listenOnce() }
+ private val restart = Runnable { if (active && wakeMode && !listening && !greetingInProgress && !replyInProgress) listenOnce() }
  private val channelId = "jarvis_listening"
  private val notificationId = 42
  private val handler = Handler(Looper.getMainLooper())
@@ -51,7 +54,7 @@ class JarvisListeningService : Service() {
     tts?.setSpeechRate(0.95f)
     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
      override fun onStart(utteranceId: String?) {}
-     override fun onDone(utteranceId: String?) { handler.post { finishGreeting() } }
+     override fun onDone(utteranceId: String?) { handler.post { if (utteranceId == "wake_greeting") finishGreeting() else if (utteranceId == "command_reply") finishReply() } }
      override fun onError(utteranceId: String?) { handler.post { finishGreeting() } }
     })
    }
@@ -76,6 +79,8 @@ class JarvisListeningService : Service() {
    wakeMode = false
    awaitingCommand = false
    greetingInProgress = false
+   replyInProgress = false
+   handler.removeCallbacks(replyTimeout)
    handler.removeCallbacks(greetingTimeout)
    handler.removeCallbacks(restart)
    tts?.stop()
@@ -108,7 +113,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun listenOnce() {
-  if (!active || listening || greetingInProgress) return
+  if (!active || listening || greetingInProgress || replyInProgress) return
   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
    lastStatus = "Speech recognition unavailable."
    refreshNotification()
@@ -150,13 +155,15 @@ class JarvisListeningService : Service() {
      scheduleRestart()
     } else if (wakeMode) {
      val normalized = phrase.lowercase(Locale.ROOT)
-     if (normalized.contains("hey jarvis")) {
-      val command = phrase.substring(normalized.indexOf("hey jarvis") + "hey jarvis".length).trim().trimStart(',', ' ')
+     val wake = listOf("hey jarvis", "હે જાર્વિસ", "હે જારવિસ", "हे जार्विस", "हे जारविस").firstOrNull { normalized.startsWith(it) }
+     if (wake != null) {
+      val command = phrase.substring(wake.length).trim().trimStart(',', ' ')
       if (command.isNotEmpty()) handle(command)
       else {
        lastStatus = getSharedPreferences("jarvis", MODE_PRIVATE).getString("greeting", "Yes Mitraj Sir, how can I help you?") ?: "Yes Mitraj Sir, how can I help you?"
        if (SystemClock.elapsedRealtime() - lastWakeAt > 3000L) {
         lastWakeAt = SystemClock.elapsedRealtime()
+        tts?.language = Locale("en", "IN")
         greetingInProgress = true
         handler.postDelayed(greetingTimeout, 8000L)
         if (!ttsReady || tts?.speak(lastStatus, TextToSpeech.QUEUE_FLUSH, null, "wake_greeting") != TextToSpeech.SUCCESS) finishGreeting()
@@ -173,7 +180,7 @@ class JarvisListeningService : Service() {
   })
    recognizer?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag())
    })
   } catch (e: Exception) {
    Log.e("JarvisVoice", "Unable to start recognition", e)
@@ -196,7 +203,7 @@ class JarvisListeningService : Service() {
  }
 
  private fun scheduleRestart() {
-  if (!wakeMode || !active) return
+  if (!wakeMode || !active || replyInProgress) return
   handler.removeCallbacks(restart)
   retries = (retries + 1).coerceAtMost(6)
   handler.postDelayed(restart, (5000L * retries).coerceAtMost(30000L))
@@ -212,26 +219,71 @@ class JarvisListeningService : Service() {
   if (active) refreshNotification()
  }
 
+ private fun finishReply() {
+  if (!replyInProgress) return
+  replyInProgress = false
+  handler.removeCallbacks(replyTimeout)
+  scheduleRestart()
+ }
+
+ private fun reply(message: String) {
+  lastStatus = message
+  refreshNotification()
+  if (!active || !ttsReady) return
+  handler.removeCallbacks(restart)
+  replyInProgress = true
+  val locale = Locale.forLanguageTag(languageTag())
+  val localized = when {
+   message.startsWith("Opening ") && locale.language == "gu" -> message.removePrefix("Opening ") + " ખોલું છું"
+   message.startsWith("Opening ") && locale.language == "hi" -> message.removePrefix("Opening ") + " खोल रही हूँ"
+   message == "Done" && locale.language == "gu" -> "થઈ ગયું"
+   message == "Done" && locale.language == "hi" -> "हो गया"
+   else -> message
+  }
+  val spokenLocale = if (localized == message) Locale("en", "IN") else locale
+  if ((tts?.setLanguage(spokenLocale) ?: -1) < 0) { finishReply(); return }
+  handler.postDelayed(replyTimeout, 10000L)
+  if (tts?.speak(localized, TextToSpeech.QUEUE_FLUSH, null, "command_reply") != TextToSpeech.SUCCESS) finishReply()
+ }
+
+ private fun normalizeCommand(raw: String): String {
+  val value = raw.trim().lowercase(Locale.ROOT).removePrefix("hey jarvis").trim().trimStart(',').trim()
+  val aliases = mapOf("પાછળ જાઓ" to "go back", "હોમ પર જાઓ" to "go home", "નીચે સ્ક્રોલ કરો" to "scroll down", "ઉપર સ્ક્રોલ કરો" to "scroll up", "पीछे जाओ" to "go back", "होम पर जाओ" to "go home", "नीचे स्क्रॉल करो" to "scroll down", "ऊपर स्क्रॉल करो" to "scroll up", "सुनना बंद करो" to "stop listening")
+  aliases[value]?.let { return it }
+  val appAliases = mapOf("ક્રોમ" to "Chrome", "ક્રોમ બ્રાઉઝર" to "Chrome", "વોટ્સએપ" to "WhatsApp", "વ્હોટ્સએપ" to "WhatsApp", "યુટ્યુબ" to "YouTube", "क्रोम" to "Chrome", "व्हाट्सएप" to "WhatsApp", "व्हाट्सऐप" to "WhatsApp", "यूट्यूब" to "YouTube")
+  for (suffix in listOf(" ખોલો", " ખોલ", " ખોલી આપો", " खोलो", " खोल दो")) {
+   if (value.endsWith(suffix)) {
+    val app = value.removeSuffix(suffix).trim()
+    return "open " + (appAliases[app] ?: app)
+   }
+  }
+  return value
+ }
+
  private fun handle(raw: String) {
-  val c = raw.trim().lowercase(Locale.ROOT).removePrefix("hey jarvis").trim().trimStart(',')
+  val c = normalizeCommand(raw)
+  val lang = when(c) { "english mode", "અંગ્રેજી મોડ", "अंग्रेजी मोड" -> "en-IN"; "gujarati mode", "ગુજરાતી મોડ", "गुजराती मोड" -> "gu-IN"; "hindi mode", "હિન્દી મોડ", "हिंदी मोड" -> "hi-IN"; else -> null }
+  if (lang != null) {
+   getSharedPreferences("jarvis", MODE_PRIVATE).edit().putString("voice_language", lang).apply()
+   preferOnDevice = true
+   reply("Done")
+   return
+  }
   if (c.contains("privacy mode on") || c.contains("stop listening") || c.contains("પ્રાઇવસી મોડ ચાલુ")) {
    stopSession()
    return
   }
   if (c.startsWith("open ") || c.startsWith("launch ")) {
-   lastStatus = JarvisAccessibilityService.openApp(c.substringAfter(' ').trim())
-   refreshNotification()
+   reply(JarvisAccessibilityService.openApp(c.substringAfter(' ').trim()))
    return
   }
   if (c == "go home" || c == "home" || c == "go back" || c == "back" ||
       c == "scroll down" || c == "scroll up" || c == "recents" || c == "recent apps" ||
       c.startsWith("tap ")) {
    val success = JarvisAccessibilityService.execute(c)
-   lastStatus = if (success) "Command executed: $c" else "Command failed. Check Screen Control permission."
-   refreshNotification()
+   reply(if (success) "Done" else "Command failed. Check Screen Control permission.")
   } else {
-   lastStatus = "Unsupported command. Try Go Home or Go Back."
-   refreshNotification()
+   reply("Unsupported command. Try Go Home or Go Back.")
   }
  }
 
@@ -240,6 +292,8 @@ class JarvisListeningService : Service() {
   wakeMode = false
   awaitingCommand = false
   greetingInProgress = false
+  replyInProgress = false
+  handler.removeCallbacks(replyTimeout)
   handler.removeCallbacks(greetingTimeout)
   tts?.stop()
   handler.removeCallbacks(restart)
@@ -253,7 +307,7 @@ class JarvisListeningService : Service() {
   stopSelf()
  }
  override fun onBind(intent: Intent?) = null
- override fun onDestroy() { active = false; handler.removeCallbacks(greetingTimeout); handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
+ override fun onDestroy() { active = false; handler.removeCallbacks(replyTimeout); handler.removeCallbacks(greetingTimeout); handler.removeCallbacks(timeout); handler.removeCallbacks(restart); recognizer?.destroy(); tts?.stop(); tts?.shutdown(); super.onDestroy() }
  companion object {
   const val ACTION_WAKE = "com.mj.jarvis.WAKE_MODE"
   const val ACTION_STOP = "com.mj.jarvis.STOP_LISTENING"
