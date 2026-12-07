@@ -27,9 +27,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
   prefs = getSharedPreferences("jarvis", MODE_PRIVATE)
   tts = TextToSpeech(this, this)
   val root = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; gravity=Gravity.CENTER_HORIZONTAL; setPadding(28,36,28,24) }
-  root.addView(TextView(this).apply { text="M.J. JARVIS V1.6.0 (AI Brain Beta)"; textSize=30f; gravity=Gravity.CENTER })
+  root.addView(TextView(this).apply { text="M.J. JARVIS V1.6.1 (AI Brain Beta)"; textSize=30f; gravity=Gravity.CENTER })
   status = TextView(this).apply { text="Your personal voice assistant"; textSize=16f; gravity=Gravity.CENTER; setPadding(0,18,0,18) }
   root.addView(status)
+  val endpoint = EditText(this).apply { hint="Your trusted HTTPS AI backend URL"; setText(prefs.getString("ai_endpoint","")); inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI }
+  root.addView(endpoint)
+  root.addView(Button(this).apply { text="SAVE AI BACKEND"; setOnClickListener {
+   val value=endpoint.text.toString().trim()
+   val url=try { java.net.URL(value) } catch(e:Exception) { null }
+   if(url!=null && url.protocol=="https" && url.host.isNotBlank() && url.userInfo==null && url.query==null && url.ref==null) {
+    prefs.edit().putString("ai_endpoint",value).putBoolean("online_ai",false).apply()
+    status.text="Backend saved. Reopen settings and enable Online AI."
+    recreate()
+   } else status.text="Enter a trusted HTTPS endpoint without credentials."
+  } })
+  root.addView(Switch(this).apply { text="Online AI (explicit Ask AI questions sent to configured server)"; isChecked=prefs.getBoolean("online_ai",false); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("online_ai",checked).apply() } })
+  root.addView(Switch(this).apply { text="Share last four AI exchanges (session memory)"; isChecked=prefs.getBoolean("ai_memory",false); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("ai_memory",checked).apply(); stopService(Intent(this@MainActivity,JarvisListeningService::class.java)) } })
   val owner = EditText(this).apply { hint="Preferred name or title"; setText(prefs.getString("owner_title","Mitraj Sir")) }
   root.addView(owner)
   root.addView(Button(this).apply { text="SAVE PERSONAL TITLE"; setOnClickListener { val name=owner.text.toString().trim(); if(name.isNotEmpty()) { prefs.edit().putString("owner_title",name).apply(); status.text="Title saved" } } })
