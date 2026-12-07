@@ -19,7 +19,7 @@ class JarvisOnlineBrain {
  fun ask(context:Context, question:String):String? {
   val prefs=context.getSharedPreferences("jarvis",Context.MODE_PRIVATE)
   if(!prefs.getBoolean("online_ai",false)) return null
-  val token=prefs.getString("ai_client_token","").orEmpty()
+  val token=JarvisSecrets.read(context).orEmpty()
   if(token.length < 32) return null
   val endpoint=prefs.getString("ai_endpoint","").orEmpty()
   val url=try { URL(endpoint) } catch(e:Exception) { return null }
