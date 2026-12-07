@@ -83,7 +83,7 @@ class JarvisListeningService : Service() {
     startForeground(notificationId, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
    else startForeground(notificationId, notification())
   }
-  if (intent?.action == ACTION_WAKE) { wakeMode = true; retries = 0; lastRecognitionError = 0; handler.removeCallbacks(restart); listenOnce() }
+  if (intent?.action == ACTION_WAKE) { if (aiBusy || replyInProgress || greetingInProgress) return START_NOT_STICKY; wakeMode = true; retries = 0; lastRecognitionError = 0; handler.removeCallbacks(restart); listenOnce() }
   if (intent?.action == ACTION_SPEAK) {
    aiGeneration++
    aiBusy = false
@@ -167,10 +167,10 @@ class JarvisListeningService : Service() {
      if (phrase.isNotBlank()) handle(phrase)
      scheduleRestart()
     } else if (wakeMode) {
-     val normalized = phrase.lowercase(Locale.ROOT)
-     val wake = listOf("hey jarvis", "હે જાર્વિસ", "હે જારવિસ", "हे जार्विस", "हे जारविस").firstOrNull { normalized.startsWith(it) }
+     val normalized = phrase.lowercase(Locale.ROOT).trim()
+     val wake = listOf("hey jarvis", "હે જાર્વિસ", "હે જારવિસ", "हे जार्विस", "हे जारविस").firstOrNull { normalized == it || normalized.startsWith(it + " ") || normalized.startsWith(it + ",") }
      if (wake != null) {
-      val command = phrase.substring(wake.length).trim().trimStart(',', ' ')
+      val command = phrase.trim().substring(wake.length).trim().trimStart(',', ' ')
       if (command.isNotEmpty()) handle(command)
       else {
        lastStatus = getSharedPreferences("jarvis", MODE_PRIVATE).getString("greeting", "Yes Mitraj Sir, how can I help you?") ?: "Yes Mitraj Sir, how can I help you?"
@@ -430,6 +430,7 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  if (getSharedPreferences("jarvis", MODE_PRIVATE).getBoolean("require_verified_speaker", false)) { reply("Speaker verification is not available yet. Voice commands are blocked."); return }
   if (c == "clear conversation") { onlineBrain.clear(); reply("Conversation cleared."); return }
   if (c.startsWith("ask ai ")) {
    val question = raw.trim().substringAfter(' ').substringAfter(' ').trim()
