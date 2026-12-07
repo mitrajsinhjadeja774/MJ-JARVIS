@@ -218,6 +218,11 @@ class JarvisListeningService : Service() {
    stopSession()
    return
   }
+  if (c.startsWith("open ") || c.startsWith("launch ")) {
+   lastStatus = JarvisAccessibilityService.openApp(c.substringAfter(' ').trim())
+   refreshNotification()
+   return
+  }
   if (c == "go home" || c == "home" || c == "go back" || c == "back" ||
       c == "scroll down" || c == "scroll up" || c == "recents" || c == "recent apps" ||
       c.startsWith("tap ")) {
